@@ -1,43 +1,93 @@
 <!DOCTYPE html>
-<!-- 
+<!--
 ================================================================================
 PROYECTO: Recetario Casero, Edición & Dolarización (Firebase FNZ_DB)
-VERSIÓN: v1.5.1
+VERSIÓN: v1.6.0
 AUTOR: Daniel Nanton
+FECHA: Diciembre 2026
 ================================================================================
--->
-
-<!-- 
-================================================================================
-PROYECTO: Recetario Casero, Edición & Dolarización
-VERSIÓN: v1.5
-FECHA DE ACTUALIZACIÓN: Septiembre 2026
-AUTOR: Daniel Nanton
 
 --------------------------------------------------------------------------------
-HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
+HISTORIAL DE CAMBIOS
 --------------------------------------------------------------------------------
-1. CATEGORÍAS AMPLIADAS Y DINÁMICAS:
-   - Incorporación de las categorías "Carnes" y "Fermentos".
-   - Opción para agregar categorías personalizadas al vuelo desde el selector.
+v1.6.0 (Diciembre 2026)
+  - AUTENTICACIÓN CON GOOGLE (Firebase Auth):
+    * Se incorpora inicio de sesión con Google (GoogleAuthProvider + signInWithPopup).
+    * La app queda oculta hasta que el usuario se autentique.
+    * Se muestra el correo del usuario en el header y botón "Salir".
+    * Las lecturas/escrituras a Firestore solo se realizan con sesión activa,
+      alineado con las reglas de seguridad (solo usuarios autenticados leen,
+      solo el UID administrador escribe).
+  - Manejo de errores de autenticación:
+    * auth/unauthorized-domain, auth/popup-blocked, auth/popup-closed-by-user.
+  - Se mantiene toda la funcionalidad de v1.5.1.
 
-2. NOTAS Y PROCESO EN EL VISOR & ESCALADOR:
-   - Visualización clara de las notas, fases y apuntes de preparación al seleccionar 
-     una receta en la pestaña Visor & Escalador.
+v1.5.1 (Octubre 2026)
+  - Correcciones menores y estabilidad.
 
-3. FORMATO EN ENRIQUECIDO (RICH TEXT - HTML):
-   - Editor Rich Text integrado mediante la barra de formato (Negrita, Cursiva, 
-     Subrayado, Listas) tanto para las Notas de Recetas como para las Notas/Proveedor 
-     en Precios e Ingredientes.
+v1.5 (Septiembre 2026)
+  1. CATEGORÍAS AMPLIADAS Y DINÁMICAS:
+     - Incorporación de las categorías "Carnes" y "Fermentos".
+     - Opción para agregar categorías personalizadas al vuelo.
+  2. NOTAS Y PROCESO EN EL VISOR & ESCALADOR.
+  3. FORMATO ENRIQUECIDO (RICH TEXT - HTML) para notas y proveedor.
+
+--------------------------------------------------------------------------------
+DESCRIPCIÓN GENERAL DE LO QUE HACE EL CÓDIGO
+--------------------------------------------------------------------------------
+Esta aplicación es un recetario casero con cálculo de costos y escalado de
+recetas, conectado a Firebase Firestore (proyecto FNZ_DB). Se compone de
+cuatro pestañas principales:
+
+  1) VISOR & ESCALADOR
+     - Permite seleccionar una receta y ajustar las unidades a producir.
+     - Escala proporcionalmente las cantidades de ingredientes.
+     - Calcula el costo total en CRC y USD usando el tipo de cambio global
+       y el catálogo de precios de ingredientes.
+     - Muestra el porcentaje panadero (respecto a la harina) y las fases/notas.
+
+  2) GESTOR DE RECETAS
+     - Crear, editar y eliminar recetas en la colección "recipes".
+     - Editor de ingredientes por receta (nombre + cantidad en gramos).
+     - Editor rich text para fases, notas y proceso.
+     - Recalcula costos en tiempo real según el catálogo de ingredientes.
+
+  3) PRECIOS E INGREDIENTES
+     - CRUD sobre la colección "ingredients".
+     - Cada insumo tiene: nombre, unidad, cantidad del paquete, precio CRC
+       y notas/proveedor (rich text).
+     - Muestra costo por unidad en CRC y USD.
+     - Tipo de cambio configurable (₡/$) que afecta todos los cálculos.
+
+  4) MIGRACIÓN EXCEL
+     - Carga un archivo .xlsx y extrae ingredientes y recetas.
+     - Detecta la celda "Cantidad unidades" para las unidades base.
+     - Permite revisar y aprobar recetas antes de insertarlas en Firestore.
+     - También permite migración masiva de todas las recetas detectadas.
+
+Además incluye:
+  - Backup/restauración en JSON (ingredientes, recetas, categorías, tipo cambio).
+  - Sincronización en tiempo real vía onSnapshot con Firestore.
+  - Persistencia local de recetas recientes y categorías personalizadas
+    (localStorage).
+
+--------------------------------------------------------------------------------
+SEGURIDAD
+--------------------------------------------------------------------------------
+- Autenticación: Google Sign-In (Firebase Auth).
+- Firestore Rules (resumen):
+    * ingredients / recipes: lectura si está autenticado; escritura solo admin
+      (UID dinRVm9fmxgEX1lmMIrrJRCyive2).
+    * shopping_lists: lectura/escritura si está autenticado (usado por SuperLista).
+- Dominio autorizado en Firebase: dnanton-cr.github.io
 ================================================================================
 -->
-
 <html lang="es">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Recetario Casero v1.5 - FNZ_DB (Firebase)</title>
-  
+  <title>Recetario Casero v1.6 - FNZ_DB (Firebase + Google Auth)</title>
+
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#4f46e5">
@@ -45,17 +95,13 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
   <!-- Tailwind CSS & XLSX CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  
+
   <style>
     button, nav { user-select: none; -webkit-user-select: none; }
     body { padding-bottom: 80px; }
     @media (min-width: 768px) { body { padding-bottom: 20px; } }
-    
-    .rich-editor {
-      min-height: 80px;
-      max-height: 250px;
-      overflow-y: auto;
-    }
+
+    .rich-editor { min-height: 80px; max-height: 250px; overflow-y: auto; }
     .rich-editor ul { list-style-type: disc; margin-left: 1.25rem; }
     .rich-editor ol { list-style-type: decimal; margin-left: 1.25rem; }
     .rich-content ul { list-style-type: disc; margin-left: 1.25rem; }
@@ -70,296 +116,329 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans min-h-screen">
 
-  <!-- ENCABEZADO PRINCIPAL -->
-  <header class="bg-indigo-600 text-white p-4 shadow-md sticky top-0 z-20">
-    <div class="max-w-5xl mx-auto flex items-center justify-between">
-      <div class="flex items-center gap-2">
-        <span class="text-2xl">🍞</span>
-        <div>
-          <h1 class="text-lg font-bold leading-tight">Recetario & Costos <span class="text-xs font-normal bg-indigo-700 px-1.5 py-0.5 rounded text-indigo-100">FNZ_DB</span></h1>
-          <p id="sync-status" class="text-[10px] text-indigo-200">Conectando a Firebase...</p>
+  <!-- ===================== PANTALLA DE LOGIN (GOOGLE) ===================== -->
+  <div id="login-screen" class="fixed inset-0 bg-slate-100 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl shadow-md p-6 w-full max-w-sm text-center">
+      <h1 class="text-2xl font-bold mb-1">🍞 Recetario & Costos</h1>
+      <p class="text-xs text-slate-500 mb-6">Inicia sesión para acceder a tus recetas</p>
+
+      <button id="btn-google-login" onclick="window.handleGoogleLogin()"
+              class="w-full flex items-center justify-center gap-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 rounded-lg shadow-sm transition-colors text-sm">
+        <svg class="w-5 h-5" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3c-1.6 4.6-5.9 8-11.3 8-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.9 6.1 29.8 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.3-.4-3.5z"/>
+          <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 18.9 12 24 12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.9 6.1 29.8 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+          <path fill="#4CAF50" d="M24 44c5.8 0 11-2.2 14.9-5.8l-6.9-5.8c-2.1 1.5-4.8 2.4-8 2.4-5.4 0-9.9-3.4-11.5-8.1l-6.6 5.1C9.5 39.6 16.2 44 24 44z"/>
+          <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.5l6.9 5.8C41.9 36.2 44 30.5 44 24c0-1.3-.1-2.3-.4-3.5z"/>
+        </svg>
+        Continuar con Google
+      </button>
+
+      <p id="login-error" class="text-xs text-red-600 mt-3 hidden"></p>
+    </div>
+  </div>
+
+  <!-- ===================== APLICACIÓN PRINCIPAL ===================== -->
+  <div id="app-screen" class="hidden">
+
+    <!-- ENCABEZADO PRINCIPAL -->
+    <header class="bg-indigo-600 text-white p-4 shadow-md sticky top-0 z-20">
+      <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-2xl">🍞</span>
+          <div class="min-w-0">
+            <h1 class="text-lg font-bold leading-tight truncate">Recetario & Costos <span class="text-xs font-normal bg-indigo-700 px-1.5 py-0.5 rounded text-indigo-100">FNZ_DB</span></h1>
+            <p id="sync-status" class="text-[10px] text-indigo-200">Conectando a Firebase...</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 text-xs flex-wrap justify-end">
+          <span id="user-email" class="text-[10px] text-indigo-100 truncate max-w-[120px]" title=""></span>
+          <button onclick="exportarBackupJSON()" title="Respaldar datos en archivos JSON" class="bg-indigo-700 hover:bg-indigo-800 px-2.5 py-1.5 rounded flex items-center gap-1 border border-indigo-500">
+            💾 <span class="hidden sm:inline">Backup</span>
+          </button>
+          <button onclick="document.getElementById('input-importar-json').click()" title="Cargar JSON" class="bg-indigo-700 hover:bg-indigo-800 px-2.5 py-1.5 rounded flex items-center gap-1 border border-indigo-500">
+            📂 <span class="hidden sm:inline">Cargar JSON</span>
+          </button>
+          <input type="file" id="input-importar-json" class="hidden" accept=".json" multiple onchange="importarBackupJSON(event)">
+          <button onclick="window.handleLogout()" title="Cerrar sesión" class="bg-indigo-800 hover:bg-indigo-900 px-2.5 py-1.5 rounded border border-indigo-500">
+            Salir
+          </button>
         </div>
       </div>
-      <div class="flex gap-2 text-xs">
-        <button onclick="exportarBackupJSON()" title="Respaldar datos en archivos JSON" class="bg-indigo-700 hover:bg-indigo-800 px-2.5 py-1.5 rounded flex items-center gap-1 border border-indigo-500">
-          💾 <span class="hidden sm:inline">Backup</span>
-        </button>
-        <button onclick="document.getElementById('input-importar-json').click()" title="Cargar JSON" class="bg-indigo-700 hover:bg-indigo-800 px-2.5 py-1.5 rounded flex items-center gap-1 border border-indigo-500">
-          📂 <span class="hidden sm:inline">Cargar JSON</span>
-        </button>
-        <input type="file" id="input-importar-json" class="hidden" accept=".json" multiple onchange="importarBackupJSON(event)">
-      </div>
-    </div>
-  </header>
+    </header>
 
-  <main class="max-w-5xl mx-auto p-3 md:p-6">
+    <main class="max-w-5xl mx-auto p-3 md:p-6">
 
-    <!-- NAVEGACIÓN DESKTOP -->
-    <nav class="hidden md:flex border-b border-slate-200 mb-6 bg-white rounded-lg shadow-sm p-1 space-x-2 text-sm">
-      <button id="btn-tab-visor-desktop" onclick="switchTab('visor')" class="flex-1 py-2 px-4 rounded font-medium text-center bg-indigo-50 text-indigo-600">
-        📖 Visor & Escalador
+      <!-- NAVEGACIÓN DESKTOP -->
+      <nav class="hidden md:flex border-b border-slate-200 mb-6 bg-white rounded-lg shadow-sm p-1 space-x-2 text-sm">
+        <button id="btn-tab-visor-desktop" onclick="switchTab('visor')" class="flex-1 py-2 px-4 rounded font-medium text-center bg-indigo-50 text-indigo-600">
+          📖 Visor & Escalador
+        </button>
+        <button id="btn-tab-receta-editor-desktop" onclick="switchTab('receta-editor')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
+          ✏️ Gestor de Recetas
+        </button>
+        <button id="btn-tab-ingredientes-desktop" onclick="switchTab('ingredientes')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
+          🏷️ Precios e Ingredientes
+        </button>
+        <button id="btn-tab-excel-desktop" onclick="switchTab('excel')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
+          📊 Migración Excel
+        </button>
+      </nav>
+
+      <!-- PESTAÑA 1: VISOR & ESCALADOR -->
+      <section id="tab-visor" class="block space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Seleccionar Receta (Ordenadas por Uso Reciente 🕒)</label>
+            <select id="select-receta-visor" onchange="cargarRecetaEnVisor()" class="w-full border rounded-lg p-2.5 text-sm bg-slate-50 font-bold">
+              <!-- Dinámico -->
+            </select>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+            <div>
+              <label class="text-xs font-semibold text-slate-600 block">Cantidad a Producir (Unidades):</label>
+              <span class="text-[10px] text-slate-400">Base de esta receta: <b id="lbl-unidades-base">1</b> unid.</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button onclick="ajustarUnidades(-1)" class="w-8 h-8 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-base">-</button>
+              <input type="number" id="input-unidades-deseadas" value="1" min="0.5" step="0.5" onchange="recalcularVisor()" oninput="recalcularVisor()" class="w-16 border rounded-lg p-1.5 text-sm text-center font-bold bg-indigo-50 text-indigo-700 border-indigo-200">
+              <button onclick="ajustarUnidades(1)" class="w-8 h-8 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-base">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="contenido-visor" class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 md:p-6 space-y-5">
+          <!-- Render dinámico -->
+        </div>
+      </section>
+
+      <!-- PESTAÑA 2: EDITAR / CREAR RECETA -->
+      <section id="tab-receta-editor" class="hidden space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <label class="block text-xs font-bold text-slate-700 mb-1">Seleccionar Receta para Editar o Crear Nueva:</label>
+          <select id="select-receta-editar" onchange="cargarRecetaEnEditor()" class="w-full border rounded-lg p-2.5 text-xs bg-slate-50 font-semibold">
+            <!-- Dinámico -->
+          </select>
+        </div>
+
+        <form id="form-receta" onsubmit="guardarReceta(event)" class="space-y-4">
+          <input type="hidden" id="receta-id">
+          <input type="hidden" id="receta-unidades-anteriores" value="1">
+
+          <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+            <div class="flex justify-between items-center border-b pb-2">
+              <h2 class="text-xs font-bold text-slate-700">Datos Principales</h2>
+              <button type="button" id="btn-eliminar-receta" onclick="eliminarRecetaActual()" class="hidden text-xs bg-red-50 text-red-600 font-bold px-2.5 py-1 rounded-lg">🗑️ Eliminar Receta</button>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre de la Receta</label>
+              <input type="text" id="receta-nombre" required placeholder="Ej. Pan Integral PDMT" class="w-full border rounded-lg p-2 text-xs">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Categoría</label>
+                <select id="receta-categoria" onchange="manejarCambioCategoria(this)" class="w-full border rounded-lg p-2 text-xs bg-white">
+                  <!-- Dinámico -->
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Unidades Base</label>
+                <input type="number" id="receta-unidades-base" value="1" min="1" step="1" required onchange="alCambiarUnidadesBaseEditor()" class="w-full border rounded-lg p-2 text-xs font-bold bg-amber-50 border-amber-300">
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+            <div class="flex justify-between items-center border-b pb-2">
+              <div>
+                <h3 class="font-bold text-xs text-slate-700">Ingredientes & Peso Financiero</h3>
+                <p class="text-[10px] text-slate-400">Desglose de costo e impacto relativo (%) de cada insumo</p>
+              </div>
+              <button type="button" onclick="agregarFilaIngredienteReceta()" class="text-xs bg-indigo-50 text-indigo-600 font-semibold px-2.5 py-1 rounded-lg">+ Agregar Ingrediente</button>
+            </div>
+
+            <div id="filas-ingredientes-receta" class="space-y-2"></div>
+
+            <div class="pt-2 border-t flex justify-between items-center text-xs font-bold text-slate-700 bg-slate-50 p-2.5 rounded-lg">
+              <span>Costo Estimado Base:</span>
+              <span id="lbl-costo-total-editor" class="text-indigo-600 font-mono text-sm">₡0 (0.00 USD)</span>
+            </div>
+          </div>
+
+          <div class="bg-amber-50/70 border border-amber-200 p-4 rounded-xl space-y-3">
+            <h3 class="font-bold text-xs text-amber-900 flex items-center gap-1">⏱️ Fases, Notas y Proceso (Rich Text)</h3>
+            <div class="flex flex-wrap gap-1 bg-white p-1 rounded-t-lg border border-b-0 border-slate-300 text-xs">
+              <button type="button" onclick="execCommandRich('bold', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 font-bold rounded" title="Negrita">B</button>
+              <button type="button" onclick="execCommandRich('italic', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 italic rounded" title="Cursiva">I</button>
+              <button type="button" onclick="execCommandRich('underline', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 underline rounded" title="Subrayado">U</button>
+              <div class="h-4 w-[1px] bg-slate-300 my-auto mx-1"></div>
+              <button type="button" onclick="execCommandRich('insertUnorderedList', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" title="Lista Viñetas">• Lista</button>
+              <button type="button" onclick="execCommandRich('insertOrderedList', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" title="Lista Numerada">1. Lista</button>
+            </div>
+            <div id="fase-1-editor" contenteditable="true" placeholder="Fases, apuntes y tiempos del proceso..." class="rich-editor w-full border border-slate-300 rounded-b-lg p-2.5 text-xs bg-white text-slate-800"></div>
+          </div>
+
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="nuevaReceta()" class="flex-1 py-2.5 border rounded-xl text-xs font-semibold bg-white">Limpiar / Nueva</button>
+            <button type="submit" class="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-semibold shadow">Guardar Receta</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- PESTAÑA 3: PRECIOS E INGREDIENTES -->
+      <section id="tab-ingredientes" class="hidden space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <div class="flex justify-between items-center border-b pb-2">
+            <h2 class="text-xs font-bold text-slate-700">Configuración Financiera</h2>
+            <div class="flex items-center gap-2">
+              <label class="text-[11px] font-bold text-slate-600">Tipo de Cambio (₡/$):</label>
+              <input type="number" id="input-tipo-cambio" value="575" step="1" onchange="actualizarTipoCambio()" class="w-20 border rounded-lg p-1 text-xs font-bold text-center bg-amber-50 border-amber-300">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 mb-1">Seleccionar Insumo para Editar o Crear Nuevo:</label>
+            <select id="select-ingrediente-editar" onchange="cargarIngredienteEnEditor()" class="w-full border rounded-lg p-2 text-xs bg-slate-50 font-semibold">
+              <!-- Dinámico -->
+            </select>
+          </div>
+
+          <form id="form-ingrediente" onsubmit="guardarIngrediente(event)" class="space-y-3 pt-1 border-t border-slate-100">
+            <input type="hidden" id="ing-id">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Nombre Ingrediente / Marca</label>
+              <input type="text" id="ing-nombre" required placeholder="Ej. Harina de trigo - Sabemas" class="w-full border rounded-lg p-2 text-xs">
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Unidad</label>
+                <select id="ing-unidad" class="w-full border rounded-lg p-2 text-xs bg-white">
+                  <option value="g">Gramos (g)</option>
+                  <option value="ml">Mililitros (ml)</option>
+                  <option value="unid">Unidades</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Cant. Paquete</label>
+                <input type="number" step="1" id="ing-cantidad" required placeholder="1000" class="w-full border rounded-lg p-2 text-xs">
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Costo CRC (₡)</label>
+                <input type="number" step="1" id="ing-precio" required placeholder="1350" class="w-full border rounded-lg p-2 text-xs">
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Notas / Proveedor (Rich Text)</label>
+              <div class="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-t-lg border border-b-0 border-slate-300 text-[11px]">
+                <button type="button" onclick="execCommandRich('bold', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 font-bold rounded" title="Negrita">B</button>
+                <button type="button" onclick="execCommandRich('italic', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 italic rounded" title="Cursiva">I</button>
+                <button type="button" onclick="execCommandRich('underline', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 underline rounded" title="Subrayado">U</button>
+              </div>
+              <div id="ing-notas-editor" contenteditable="true" placeholder="Proveedor o notas..." class="rich-editor min-h-[60px] max-h-[120px] w-full border border-slate-300 rounded-b-lg p-2 text-xs bg-slate-50 text-slate-800"></div>
+            </div>
+
+            <div class="flex gap-2">
+              <button type="button" id="btn-eliminar-ingrediente" onclick="eliminarIngredienteActual()" class="hidden flex-1 py-2 bg-red-50 text-red-600 rounded-lg text-xs font-bold">🗑️ Eliminar Insumo</button>
+              <button type="submit" class="flex-1 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold">Guardar Insumo</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-3 bg-slate-50 border-b text-xs font-bold text-slate-700 flex justify-between items-center">
+            <span>Catálogo de Insumos (Firebase)</span>
+            <span class="text-[10px] text-slate-500 font-normal">Total: <b id="total-ing-count">0</b></span>
+          </div>
+          <div id="lista-ingredientes-mobile" class="divide-y text-xs max-h-96 overflow-y-auto"></div>
+        </div>
+      </section>
+
+      <!-- PESTAÑA 4: MIGRACIÓN DE EXCEL -->
+      <section id="tab-excel" class="hidden space-y-4">
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-4">
+          <h2 class="text-sm font-bold text-slate-800">Lectura Masiva desde Excel</h2>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            Sube tu hoja de cálculo (.xlsx). El sistema localizará automáticamente la celda que diga <b>"Cantidad unidades"</b> para extraer las unidades base exactas.
+          </p>
+
+          <div class="border-2 border-dashed border-slate-300 bg-slate-50 p-4 rounded-xl text-center">
+            <label for="excelFile" class="cursor-pointer flex flex-col items-center justify-center gap-1">
+              <span class="text-2xl">📊</span>
+              <span class="text-xs font-bold text-indigo-600">Seleccionar Archivo Excel (.xlsx)</span>
+            </label>
+            <input type="file" id="excelFile" accept=".xlsx, .xls" class="hidden" onchange="alSeleccionarArchivoExcel(event)">
+          </div>
+
+          <div id="opciones-migracion" class="hidden bg-slate-50 p-4 rounded-xl border space-y-3">
+            <h3 class="text-xs font-bold text-slate-700 border-b pb-1">¿Qué elementos deseas migrar a Firebase?</h3>
+            <div class="space-y-2 text-xs">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="chk-cargar-ingredientes" checked class="w-4 h-4 text-indigo-600 rounded">
+                <span class="font-medium">Leer e insertar Catálogo de Ingredientes</span>
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="chk-cargar-todas-recetas" checked class="w-4 h-4 text-indigo-600 rounded">
+                <span class="font-medium text-emerald-700 font-bold">Escanear y migrar TODAS las recetas automáticamente</span>
+              </label>
+            </div>
+            <button onclick="ejecutarMigracionExcel()" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow">
+              🚀 Procesar y Guardar en Firebase
+            </button>
+          </div>
+
+          <div id="statusMsg" class="hidden p-3 rounded-lg text-xs font-medium"></div>
+
+          <div id="panel-revision-excel" class="hidden border-t pt-4 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-slate-700">Inspección de Recetas Detectadas:</h3>
+              <span id="cant-recetas-excel" class="text-[11px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-bold">0</span>
+            </div>
+
+            <select id="select-receta-excel" onchange="mostrarVistaPreviaExcel()" class="w-full border rounded-lg p-2.5 text-xs bg-slate-50 font-bold text-slate-700"></select>
+
+            <div id="vista-previa-receta" class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs"></div>
+
+            <button onclick="aprobarEIncluirRecetaActual()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow flex items-center justify-center gap-2">
+              ✅ Aprobar e Incluir solo esta Receta en Firebase
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- NAVEGACIÓN MÓVIL INFERIOR -->
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around p-2 z-30 shadow-lg">
+      <button id="btn-tab-visor-mobile" onclick="switchTab('visor')" class="flex flex-col items-center text-indigo-600">
+        <span class="text-lg">📖</span>
+        <span class="text-[10px] font-medium">Visor</span>
       </button>
-      <button id="btn-tab-receta-editor-desktop" onclick="switchTab('receta-editor')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
-        ✏️ Gestor de Recetas
+      <button id="btn-tab-receta-editor-mobile" onclick="switchTab('receta-editor')" class="flex flex-col items-center text-slate-500">
+        <span class="text-lg">✏️</span>
+        <span class="text-[10px] font-medium">Recetas</span>
       </button>
-      <button id="btn-tab-ingredientes-desktop" onclick="switchTab('ingredientes')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
-        🏷️ Precios e Ingredientes
+      <button id="btn-tab-ingredientes-mobile" onclick="switchTab('ingredientes')" class="flex flex-col items-center text-slate-500">
+        <span class="text-lg">🏷️</span>
+        <span class="text-[10px] font-medium">Precios</span>
       </button>
-      <button id="btn-tab-excel-desktop" onclick="switchTab('excel')" class="flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50">
-        📊 Migración Excel
+      <button id="btn-tab-excel-mobile" onclick="switchTab('excel')" class="flex flex-col items-center text-slate-500">
+        <span class="text-lg">📊</span>
+        <span class="text-[10px] font-medium">Excel</span>
       </button>
     </nav>
 
-    <!-- PESTAÑA 1: VISOR & ESCALADOR -->
-    <section id="tab-visor" class="block space-y-4">
-      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-        <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Seleccionar Receta (Ordenadas por Uso Reciente 🕒)</label>
-          <select id="select-receta-visor" onchange="cargarRecetaEnVisor()" class="w-full border rounded-lg p-2.5 text-sm bg-slate-50 font-bold">
-            <!-- Dinámico -->
-          </select>
-        </div>
-        
-        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-          <div>
-            <label class="text-xs font-semibold text-slate-600 block">Cantidad a Producir (Unidades):</label>
-            <span class="text-[10px] text-slate-400">Base de esta receta: <b id="lbl-unidades-base">1</b> unid.</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <button onclick="ajustarUnidades(-1)" class="w-8 h-8 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-base">-</button>
-            <input type="number" id="input-unidades-deseadas" value="1" min="0.5" step="0.5" onchange="recalcularVisor()" oninput="recalcularVisor()" class="w-16 border rounded-lg p-1.5 text-sm text-center font-bold bg-indigo-50 text-indigo-700 border-indigo-200">
-            <button onclick="ajustarUnidades(1)" class="w-8 h-8 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-base">+</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="contenido-visor" class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 md:p-6 space-y-5">
-        <!-- Render dinámico -->
-      </div>
-    </section>
-
-    <!-- PESTAÑA 2: EDITAR / CREAR RECETA -->
-    <section id="tab-receta-editor" class="hidden space-y-4">
-      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-        <label class="block text-xs font-bold text-slate-700 mb-1">Seleccionar Receta para Editar o Crear Nueva:</label>
-        <select id="select-receta-editar" onchange="cargarRecetaEnEditor()" class="w-full border rounded-lg p-2.5 text-xs bg-slate-50 font-semibold">
-          <!-- Dinámico -->
-        </select>
-      </div>
-
-      <form id="form-receta" onsubmit="guardarReceta(event)" class="space-y-4">
-        <input type="hidden" id="receta-id">
-        <input type="hidden" id="receta-unidades-anteriores" value="1">
-
-        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-          <div class="flex justify-between items-center border-b pb-2">
-            <h2 class="text-xs font-bold text-slate-700">Datos Principales</h2>
-            <button type="button" id="btn-eliminar-receta" onclick="eliminarRecetaActual()" class="hidden text-xs bg-red-50 text-red-600 font-bold px-2.5 py-1 rounded-lg">🗑️ Eliminar Receta</button>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre de la Receta</label>
-            <input type="text" id="receta-nombre" required placeholder="Ej. Pan Integral PDMT" class="w-full border rounded-lg p-2 text-xs">
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Categoría</label>
-              <select id="receta-categoria" onchange="manejarCambioCategoria(this)" class="w-full border rounded-lg p-2 text-xs bg-white">
-                <!-- Dinámico -->
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Unidades Base</label>
-              <input type="number" id="receta-unidades-base" value="1" min="1" step="1" required onchange="alCambiarUnidadesBaseEditor()" class="w-full border rounded-lg p-2 text-xs font-bold bg-amber-50 border-amber-300">
-            </div>
-          </div>
-        </div>
-
-        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-          <div class="flex justify-between items-center border-b pb-2">
-            <div>
-              <h3 class="font-bold text-xs text-slate-700">Ingredientes & Peso Financiero</h3>
-              <p class="text-[10px] text-slate-400">Desglose de costo e impacto relativo (%) de cada insumo</p>
-            </div>
-            <button type="button" onclick="agregarFilaIngredienteReceta()" class="text-xs bg-indigo-50 text-indigo-600 font-semibold px-2.5 py-1 rounded-lg">+ Agregar Ingrediente</button>
-          </div>
-          
-          <div id="filas-ingredientes-receta" class="space-y-2"></div>
-
-          <div class="pt-2 border-t flex justify-between items-center text-xs font-bold text-slate-700 bg-slate-50 p-2.5 rounded-lg">
-            <span>Costo Estimado Base:</span>
-            <span id="lbl-costo-total-editor" class="text-indigo-600 font-mono text-sm">₡0 (0.00 USD)</span>
-          </div>
-        </div>
-
-        <div class="bg-amber-50/70 border border-amber-200 p-4 rounded-xl space-y-3">
-          <h3 class="font-bold text-xs text-amber-900 flex items-center gap-1">⏱️ Fases, Notas y Proceso (Rich Text)</h3>
-          <div class="flex flex-wrap gap-1 bg-white p-1 rounded-t-lg border border-b-0 border-slate-300 text-xs">
-            <button type="button" onclick="execCommandRich('bold', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 font-bold rounded" title="Negrita">B</button>
-            <button type="button" onclick="execCommandRich('italic', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 italic rounded" title="Cursiva">I</button>
-            <button type="button" onclick="execCommandRich('underline', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 underline rounded" title="Subrayado">U</button>
-            <div class="h-4 w-[1px] bg-slate-300 my-auto mx-1"></div>
-            <button type="button" onclick="execCommandRich('insertUnorderedList', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" title="Lista Viñetas">• Lista</button>
-            <button type="button" onclick="execCommandRich('insertOrderedList', 'fase-1-editor')" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded" title="Lista Numerada">1. Lista</button>
-          </div>
-          <div id="fase-1-editor" contenteditable="true" placeholder="Fases, apuntes y tiempos del proceso..." class="rich-editor w-full border border-slate-300 rounded-b-lg p-2.5 text-xs bg-white text-slate-800"></div>
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button type="button" onclick="nuevaReceta()" class="flex-1 py-2.5 border rounded-xl text-xs font-semibold bg-white">Limpiar / Nueva</button>
-          <button type="submit" class="flex-1 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-semibold shadow">Guardar Receta</button>
-        </div>
-      </form>
-    </section>
-
-    <!-- PESTAÑA 3: PRECIOS E INGREDIENTES -->
-    <section id="tab-ingredientes" class="hidden space-y-4">
-      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
-        <div class="flex justify-between items-center border-b pb-2">
-          <h2 class="text-xs font-bold text-slate-700">Configuración Financiera</h2>
-          <div class="flex items-center gap-2">
-            <label class="text-[11px] font-bold text-slate-600">Tipo de Cambio (₡/$):</label>
-            <input type="number" id="input-tipo-cambio" value="575" step="1" onchange="actualizarTipoCambio()" class="w-20 border rounded-lg p-1 text-xs font-bold text-center bg-amber-50 border-amber-300">
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-[11px] font-bold text-slate-700 mb-1">Seleccionar Insumo para Editar o Crear Nuevo:</label>
-          <select id="select-ingrediente-editar" onchange="cargarIngredienteEnEditor()" class="w-full border rounded-lg p-2 text-xs bg-slate-50 font-semibold">
-            <!-- Dinámico -->
-          </select>
-        </div>
-
-        <form id="form-ingrediente" onsubmit="guardarIngrediente(event)" class="space-y-3 pt-1 border-t border-slate-100">
-          <input type="hidden" id="ing-id">
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Nombre Ingrediente / Marca</label>
-            <input type="text" id="ing-nombre" required placeholder="Ej. Harina de trigo - Sabemas" class="w-full border rounded-lg p-2 text-xs">
-          </div>
-          <div class="grid grid-cols-3 gap-2">
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Unidad</label>
-              <select id="ing-unidad" class="w-full border rounded-lg p-2 text-xs bg-white">
-                <option value="g">Gramos (g)</option>
-                <option value="ml">Mililitros (ml)</option>
-                <option value="unid">Unidades</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Cant. Paquete</label>
-              <input type="number" step="1" id="ing-cantidad" required placeholder="1000" class="w-full border rounded-lg p-2 text-xs">
-            </div>
-            <div>
-              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Costo CRC (₡)</label>
-              <input type="number" step="1" id="ing-precio" required placeholder="1350" class="w-full border rounded-lg p-2 text-xs">
-            </div>
-          </div>
-          
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Notas / Proveedor (Rich Text)</label>
-            <div class="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-t-lg border border-b-0 border-slate-300 text-[11px]">
-              <button type="button" onclick="execCommandRich('bold', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 font-bold rounded" title="Negrita">B</button>
-              <button type="button" onclick="execCommandRich('italic', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 italic rounded" title="Cursiva">I</button>
-              <button type="button" onclick="execCommandRich('underline', 'ing-notas-editor')" class="px-2 py-0.5 bg-white hover:bg-slate-200 underline rounded" title="Subrayado">U</button>
-            </div>
-            <div id="ing-notas-editor" contenteditable="true" placeholder="Proveedor o notas..." class="rich-editor min-h-[60px] max-h-[120px] w-full border border-slate-300 rounded-b-lg p-2 text-xs bg-slate-50 text-slate-800"></div>
-          </div>
-
-          <div class="flex gap-2">
-            <button type="button" id="btn-eliminar-ingrediente" onclick="eliminarIngredienteActual()" class="hidden flex-1 py-2 bg-red-50 text-red-600 rounded-lg text-xs font-bold">🗑️ Eliminar Insumo</button>
-            <button type="submit" class="flex-1 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold">Guardar Insumo</button>
-          </div>
-        </form>
-      </div>
-
-      <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="p-3 bg-slate-50 border-b text-xs font-bold text-slate-700 flex justify-between items-center">
-          <span>Catálogo de Insumos (Firebase)</span>
-          <span class="text-[10px] text-slate-500 font-normal">Total: <b id="total-ing-count">0</b></span>
-        </div>
-        <div id="lista-ingredientes-mobile" class="divide-y text-xs max-h-96 overflow-y-auto"></div>
-      </div>
-    </section>
-
-    <!-- PESTAÑA 4: MIGRACIÓN DE EXCEL -->
-    <section id="tab-excel" class="hidden space-y-4">
-      <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-4">
-        <h2 class="text-sm font-bold text-slate-800">Lectura Masiva desde Excel</h2>
-        <p class="text-xs text-slate-600 leading-relaxed">
-          Sube tu hoja de cálculo (.xlsx). El sistema localizará automáticamente la celda que diga <b>"Cantidad unidades"</b> para extraer las unidades base exactas.
-        </p>
-
-        <div class="border-2 border-dashed border-slate-300 bg-slate-50 p-4 rounded-xl text-center">
-          <label for="excelFile" class="cursor-pointer flex flex-col items-center justify-center gap-1">
-            <span class="text-2xl">📊</span>
-            <span class="text-xs font-bold text-indigo-600">Seleccionar Archivo Excel (.xlsx)</span>
-          </label>
-          <input type="file" id="excelFile" accept=".xlsx, .xls" class="hidden" onchange="alSeleccionarArchivoExcel(event)">
-        </div>
-
-        <div id="opciones-migracion" class="hidden bg-slate-50 p-4 rounded-xl border space-y-3">
-          <h3 class="text-xs font-bold text-slate-700 border-b pb-1">¿Qué elementos deseas migrar a Firebase?</h3>
-          <div class="space-y-2 text-xs">
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" id="chk-cargar-ingredientes" checked class="w-4 h-4 text-indigo-600 rounded">
-              <span class="font-medium">Leer e insertar Catálogo de Ingredientes</span>
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" id="chk-cargar-todas-recetas" checked class="w-4 h-4 text-indigo-600 rounded">
-              <span class="font-medium text-emerald-700 font-bold">Escanear y migrar TODAS las recetas automáticamente</span>
-            </label>
-          </div>
-          <button onclick="ejecutarMigracionExcel()" class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow">
-            🚀 Procesar y Guardar en Firebase
-          </button>
-        </div>
-
-        <div id="statusMsg" class="hidden p-3 rounded-lg text-xs font-medium"></div>
-
-        <div id="panel-revision-excel" class="hidden border-t pt-4 space-y-4">
-          <div class="flex items-center justify-between">
-            <h3 class="text-xs font-bold text-slate-700">Inspección de Recetas Detectadas:</h3>
-            <span id="cant-recetas-excel" class="text-[11px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-bold">0</span>
-          </div>
-
-          <select id="select-receta-excel" onchange="mostrarVistaPreviaExcel()" class="w-full border rounded-lg p-2.5 text-xs bg-slate-50 font-bold text-slate-700"></select>
-
-          <div id="vista-previa-receta" class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs"></div>
-
-          <button onclick="aprobarEIncluirRecetaActual()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow flex items-center justify-center gap-2">
-            ✅ Aprobar e Incluir solo esta Receta en Firebase
-          </button>
-        </div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- NAVEGACIÓN MÓVIL INFERIOR -->
-  <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 flex justify-around p-2 z-30 shadow-lg">
-    <button id="btn-tab-visor-mobile" onclick="switchTab('visor')" class="flex flex-col items-center text-indigo-600">
-      <span class="text-lg">📖</span>
-      <span class="text-[10px] font-medium">Visor</span>
-    </button>
-    <button id="btn-tab-receta-editor-mobile" onclick="switchTab('receta-editor')" class="flex flex-col items-center text-slate-500">
-      <span class="text-lg">✏️</span>
-      <span class="text-[10px] font-medium">Recetas</span>
-    </button>
-    <button id="btn-tab-ingredientes-mobile" onclick="switchTab('ingredientes')" class="flex flex-col items-center text-slate-500">
-      <span class="text-lg">🏷️</span>
-      <span class="text-[10px] font-medium">Precios</span>
-    </button>
-    <button id="btn-tab-excel-mobile" onclick="switchTab('excel')" class="flex flex-col items-center text-slate-500">
-      <span class="text-lg">📊</span>
-      <span class="text-[10px] font-medium">Excel</span>
-    </button>
-  </nav>
+  </div>
 
   <!-- Firebase Scripts y Lógica (Modular SDK v10) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
     import { getFirestore, collection, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
-    // Your web app's Firebase configuration
+    // ============================================================
+    // CONFIGURACIÓN DE FIREBASE (proyecto FNZ_DB)
+    // ============================================================
     const firebaseConfig = {
        apiKey: "AIzaSyB62Ne9JxPxA23h9NJVseLuMGURsTp-hBk",
        authDomain: "fnz-db.firebaseapp.com",
@@ -369,63 +448,131 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
        appId: "1:1005621440879:web:b61d1e028989a5de29b89a"
     };
 
-    let db;
+    // ============================================================
+    // ESTADO GLOBAL
+    // ============================================================
+    let db, auth;
+    let unsubscribeIngredientes = null;
+    let unsubscribeRecetas = null;
+
     let ingredientes = [];
     let recetas = [];
     let tipoCambioGlobal = 575;
     let recientesIDs = JSON.parse(localStorage.getItem('app_recientes_ids')) || [];
     let categoriasGuardadas = JSON.parse(localStorage.getItem('app_categorias')) || ["Panadería", "Carnes", "Fermentos", "Sopas", "Helados", "General"];
-    
+
     let recetasExtraidasExcel = [];
     let workbookCargado = null;
 
-    window.addEventListener('DOMContentLoaded', () => {
-      const statusBadge = document.getElementById('sync-status');
+    // Inicialización de Firebase
+    const app = initializeApp(firebaseConfig);
+    db = getFirestore(app);
+    auth = getAuth(app);
+
+    // Referencias DOM
+    const loginScreen = document.getElementById('login-screen');
+    const appScreen   = document.getElementById('app-screen');
+    const loginError  = document.getElementById('login-error');
+    const statusBadge = document.getElementById('sync-status');
+    const userEmailEl = document.getElementById('user-email');
+
+    // ============================================================
+    // AUTENTICACIÓN: GOOGLE SIGN-IN
+    // ============================================================
+    window.handleGoogleLogin = async function() {
+      loginError.classList.add('hidden');
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       try {
-        const app = initializeApp(firebaseConfig);
-        db = getFirestore(app);
+        await signInWithPopup(auth, provider);
+        // onAuthStateChanged hará el resto
+      } catch (err) {
+        console.error("Error login Google:", err);
+        if (err.code === 'auth/popup-blocked') {
+          loginError.innerText = "El navegador bloqueó la ventana emergente. Permite popups para este sitio.";
+        } else if (err.code === 'auth/popup-closed-by-user') {
+          loginError.innerText = "Cerraste la ventana antes de completar el inicio de sesión.";
+        } else if (err.code === 'auth/unauthorized-domain') {
+          loginError.innerText = "Dominio no autorizado en Firebase. Agrega dnanton-cr.github.io en Authentication → Settings → Authorized domains.";
+        } else {
+          loginError.innerText = "No se pudo iniciar sesión: " + (err.code || err.message);
+        }
+        loginError.classList.remove('hidden');
+      }
+    };
 
-        // Sincronización en tiempo real: Ingredientes
-        onSnapshot(collection(db, "ingredients"), (snapshot) => {
-          ingredientes = [];
-          snapshot.forEach((docSnap) => {
-            ingredientes.push({ id: docSnap.id, ...docSnap.data() });
-          });
-          statusBadge.innerText = "Sincronizado con FNZ_DB";
-          renderTablaIngredientes();
-          renderIngredienteSelectEditor();
-          if(document.getElementById('tab-receta-editor').classList.contains('block') || !document.getElementById('tab-receta-editor').classList.contains('hidden')) {
-            // Actualizar selects de ingredientes en recetas si es necesario
-          }
-        }, (error) => {
-          console.error("Error ingredientes:", error);
-          statusBadge.innerText = "Error de Conexión Insumos";
-        });
+    window.handleLogout = async function() {
+      try {
+        if (unsubscribeIngredientes) { unsubscribeIngredientes(); unsubscribeIngredientes = null; }
+        if (unsubscribeRecetas) { unsubscribeRecetas(); unsubscribeRecetas = null; }
+        await signOut(auth);
+      } catch (err) {
+        console.error("Error al cerrar sesión:", err);
+      }
+    };
 
-        // Sincronización en tiempo real: Recetas
-        onSnapshot(collection(db, "recipes"), (snapshot) => {
-          recetas = [];
-          snapshot.forEach((docSnap) => {
-            recetas.push({ id: docSnap.id, ...docSnap.data() });
-          });
-          switchTab('visor');
-        }, (error) => {
-          console.error("Error recetas:", error);
-          statusBadge.innerText = "Error de Conexión Recetas";
-        });
-
-      } catch (e) {
-        console.error("Error Firebase:", e);
-        statusBadge.innerText = "Error de Configuración Firebase";
+    // Observador de sesión: muestra/oculta pantallas y conecta Firestore
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginScreen.classList.add('hidden');
+        appScreen.classList.remove('hidden');
+        userEmailEl.innerText = user.email || '';
+        userEmailEl.title = user.email || '';
+        conectarFirestore();
+      } else {
+        loginScreen.classList.remove('hidden');
+        appScreen.classList.add('hidden');
+        if (unsubscribeIngredientes) { unsubscribeIngredientes(); unsubscribeIngredientes = null; }
+        if (unsubscribeRecetas) { unsubscribeRecetas(); unsubscribeRecetas = null; }
+        ingredientes = [];
+        recetas = [];
+        userEmailEl.innerText = '';
+        userEmailEl.title = '';
       }
     });
 
-    // Exponer funciones globales para eventos en HTML
+    // ============================================================
+    // CONEXIÓN A FIRESTORE (solo con sesión activa)
+    // ============================================================
+    function conectarFirestore() {
+      statusBadge.innerText = "Conectando a Firebase...";
+
+      // Sincronización en tiempo real: Ingredientes
+      unsubscribeIngredientes = onSnapshot(collection(db, "ingredients"), (snapshot) => {
+        ingredientes = [];
+        snapshot.forEach((docSnap) => {
+          ingredientes.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        statusBadge.innerText = "Sincronizado con FNZ_DB";
+        renderTablaIngredientes();
+        renderIngredienteSelectEditor();
+        calcularCostosEditor();
+      }, (error) => {
+        console.error("Error ingredientes:", error);
+        statusBadge.innerText = error.code === 'permission-denied' ? "Sin permisos" : "Error de Conexión Insumos";
+      });
+
+      // Sincronización en tiempo real: Recetas
+      unsubscribeRecetas = onSnapshot(collection(db, "recipes"), (snapshot) => {
+        recetas = [];
+        snapshot.forEach((docSnap) => {
+          recetas.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        switchTab('visor');
+      }, (error) => {
+        console.error("Error recetas:", error);
+        statusBadge.innerText = error.code === 'permission-denied' ? "Sin permisos" : "Error de Conexión Recetas";
+      });
+    }
+
+    // ============================================================
+    // NAVEGACIÓN ENTRE PESTAÑAS
+    // ============================================================
     window.switchTab = function(tab) {
       ['visor', 'receta-editor', 'ingredientes', 'excel'].forEach(t => {
         const el = document.getElementById(`tab-${t}`);
         if (el) el.classList.toggle('hidden', t !== tab);
-        
+
         const btnD = document.getElementById(`btn-tab-${t}-desktop`);
         if(btnD) btnD.className = t === tab ? "flex-1 py-2 px-4 rounded font-medium text-center bg-indigo-50 text-indigo-600" : "flex-1 py-2 px-4 rounded font-medium text-center text-slate-600 hover:bg-slate-50";
 
@@ -444,11 +591,17 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       }
     }
 
+    // ============================================================
+    // RICH TEXT
+    // ============================================================
     window.execCommandRich = function(command, editorId) {
       document.getElementById(editorId).focus();
       document.execCommand(command, false, null);
     }
 
+    // ============================================================
+    // CATEGORÍAS
+    // ============================================================
     window.renderCategoriasSelect = function(categoriaSeleccionada = '') {
       const select = document.getElementById('receta-categoria');
       if(!select) return;
@@ -476,6 +629,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       }
     }
 
+    // ============================================================
+    // TIPO DE CAMBIO
+    // ============================================================
     window.actualizarTipoCambio = function() {
       const val = parseFloat(document.getElementById('input-tipo-cambio').value);
       if(val > 0) {
@@ -486,6 +642,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       }
     }
 
+    // ============================================================
+    // VISOR & ESCALADOR
+    // ============================================================
     window.ajustarUnidades = function(delta) {
       const input = document.getElementById('input-unidades-deseadas');
       let val = (parseFloat(input.value) || 1) + delta;
@@ -516,7 +675,6 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       return ordenadas;
     }
 
-    // --- VISOR ---
     window.renderVisorSelect = function() {
       const select = document.getElementById('select-receta-visor');
       if(!select) return;
@@ -571,7 +729,7 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
 
         const ingCoincidente = ingredientes.find(i => i.nombre.toLowerCase().includes(item.nombre.toLowerCase()) || item.nombre.toLowerCase().includes(i.nombre.toLowerCase()));
         let costoItemCRC = 0;
-        
+
         if(ingCoincidente && ingCoincidente.cantidad > 0) {
           const costoUnidadGramo = ingCoincidente.precioCRC / ingCoincidente.cantidad;
           costoItemCRC = costoUnidadGramo * cantEscalada;
@@ -630,7 +788,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       `;
     }
 
-    // --- EDITOR DE RECETAS ---
+    // ============================================================
+    // EDITOR DE RECETAS
+    // ============================================================
     window.renderEditorSelect = function() {
       const select = document.getElementById('select-receta-editar');
       if(!select) return;
@@ -645,7 +805,7 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
     window.cargarRecetaEnEditor = function() {
       const id = document.getElementById('select-receta-editar').value;
       const btnEliminar = document.getElementById('btn-eliminar-receta');
-      
+
       if(!id) {
         window.nuevaReceta();
         return;
@@ -662,7 +822,7 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       document.getElementById('receta-unidades-base').value = uBase;
       document.getElementById('receta-unidades-anteriores').value = uBase;
       document.getElementById('fase-1-editor').innerHTML = receta.fases ? (receta.fases.fase1 || '') : '';
-      
+
       const cont = document.getElementById('filas-ingredientes-receta');
       cont.innerHTML = '';
       receta.ingredientes.forEach(item => {
@@ -767,7 +927,8 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
         categoria: document.getElementById('receta-categoria').value,
         unidadesBase: Math.round(parseFloat(document.getElementById('receta-unidades-base').value)) || 1,
         ingredientes: listaIng,
-        fases: { fase1: document.getElementById('fase-1-editor').innerHTML }
+        fases: { fase1: document.getElementById('fase-1-editor').innerHTML },
+        createdBy: auth.currentUser ? auth.currentUser.uid : null
       };
 
       try {
@@ -815,7 +976,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       calcularCostosEditor();
     }
 
-    // --- INGREDIENTES / PRECIOS ---
+    // ============================================================
+    // INGREDIENTES / PRECIOS
+    // ============================================================
     window.renderIngredienteSelectEditor = function() {
       const select = document.getElementById('select-ingrediente-editar');
       if(!select) return;
@@ -895,7 +1058,8 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
         unidad: document.getElementById('ing-unidad').value,
         cantidad: Math.round(parseFloat(document.getElementById('ing-cantidad').value)),
         precioCRC: Math.round(parseFloat(document.getElementById('ing-precio').value)),
-        notas: document.getElementById('ing-notas-editor').innerHTML
+        notas: document.getElementById('ing-notas-editor').innerHTML,
+        createdBy: auth.currentUser ? auth.currentUser.uid : null
       };
 
       try {
@@ -929,7 +1093,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       }
     }
 
-    // --- MIGRACIÓN EXCEL & BACKUP ---
+    // ============================================================
+    // MIGRACIÓN EXCEL
+    // ============================================================
     window.alSeleccionarArchivoExcel = function(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -963,7 +1129,8 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
             unidad: 'g',
             cantidad: Math.round(parseFloat(r[4]) || 1000),
             precioCRC: Math.round(parseFloat(r[3]) || 0),
-            notas: ''
+            notas: '',
+            createdBy: auth.currentUser ? auth.currentUser.uid : null
           });
         }
       }
@@ -989,7 +1156,8 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
             categoria: rExcel.categoria,
             unidadesBase: rExcel.unidadesBase,
             ingredientes: rExcel.ingredientes,
-            fases: rExcel.fases
+            fases: rExcel.fases,
+            createdBy: auth.currentUser ? auth.currentUser.uid : null
           });
         }
       }
@@ -1090,7 +1258,8 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
           categoria: rExcel.categoria,
           unidadesBase: rExcel.unidadesBase,
           ingredientes: rExcel.ingredientes,
-          fases: rExcel.fases
+          fases: rExcel.fases,
+          createdBy: auth.currentUser ? auth.currentUser.uid : null
         });
         alert(`¡Receta "${rExcel.nombre}" subida a Firebase exitosamente!`);
         switchTab('visor');
@@ -1106,6 +1275,9 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
       el.classList.remove('hidden');
     }
 
+    // ============================================================
+    // BACKUP / RESTAURACIÓN JSON
+    // ============================================================
     window.exportarBackupJSON = function() {
       const fecha = new Date().toISOString().slice(0,10);
       descargarJSON({ ingredientes, tipoCambioGlobal }, `Backup_Recetas_Ingredientes_${fecha}.json`);
@@ -1133,12 +1305,14 @@ HISTORIAL DE CAMBIOS & NOVEDADES (VERSIÓN v1.5):
             if (data.ingredientes) {
               for(let ing of data.ingredientes) {
                 delete ing.id;
+                if (!ing.createdBy) ing.createdBy = auth.currentUser ? auth.currentUser.uid : null;
                 await addDoc(collection(db, "ingredients"), ing);
               }
             }
             if (data.recetas) {
               for(let rec of data.recetas) {
                 delete rec.id;
+                if (!rec.createdBy) rec.createdBy = auth.currentUser ? auth.currentUser.uid : null;
                 await addDoc(collection(db, "recipes"), rec);
               }
             }
